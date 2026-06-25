@@ -1,0 +1,12 @@
+Backend/venv/
+.venv/
+env/
+venv/
+
+**/__pycache__/
+*.pyc
+
+Backend/expenses.db
+
+.DS_Store
+Thumbs.db

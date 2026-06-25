@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dziennik Przychodów i Wydatków</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script
+      src="https://unpkg.com/react@18/umd/react.development.js"
+      crossorigin
+    ></script>
+    <script
+      src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"
+      crossorigin
+    ></script>
+    <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+  </head>
+  <body class="bg-gray-50 text-gray-800 font-sans">
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const API_URL = "";
+
+      function App() {
+        const [token, setToken] = React.useState(
+          localStorage.getItem("token") || "",
+        );
+        const [isLogin, setIsLogin] = React.useState(true);
+        const [username, setUsername] = React.useState("");
+        const [password, setPassword] = React.useState("");
+
+        const [transactions, setTransactions] = React.useState([]);
+        const [initialBalance, setInitialBalance] = React.useState(0);
+
+        const [title, setTitle] = React.useState("");
+        const [amount, setAmount] = React.useState("");
+        const [currency, setCurrency] = React.useState("PLN");
+        const [type, setType] = React.useState("EXPENSE");
+        const [date, setDate] = React.useState(
+          new Date().toISOString().split("T")[0],
+        );
+
+        const [filterStart, setFilterStart] = React.useState("");
+        const [filterEnd, setFilterEnd] = React.useState("");
+
+        const [rates, setRates] = React.useState({});
+        const [isOnline, setIsOnline] = React.useState(navigator.onLine);
+        const [error, setError] = React.useState("");
+        const [txError, setTxError] = React.useState("");
+
+        React.useEffect(() => {
+          const goOnline = () => {
+            setIsOnline(true);
+            syncOfflineData();
+          };
+          const goOffline = () => setIsOnline(false);
+          window.addEventListener("online", goOnline);
+          window.addEventListener("offline", goOffline);
+
+          if (token) {
+            loadProfile();
+            loadTransactions();
+            loadRates();
+          }
+          return () => {
+            window.removeEventListener("online", goOnline);
+            window.removeEventListener("offline", goOffline);
+          };
+        }, [token]);
+
+        const loadProfile = async () => {
+          try {
+            const res = await fetch(`${API_URL}/api/user/profile`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+              const data = await res.json();
+              setInitialBalance(data.initial_balance);
+            }
+          } catch (e) {}
+        };
+
+        const updateInitialBalance = async (val) => {
+          const num = parseFloat(val) || 0;
+          setInitialBalance(num);
+          if (!navigator.onLine) return;
+          try {
+            await fetch(`${API_URL}/api/user/balance`, {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ initial_balance: num }),
+            });
+          } catch (e) {}
+        };
+
+        const loadRates = async () => {
+          try {
+            const res = await fetch(`${API_URL}/api/rates/PLN`);
+            const data = await res.json();
+            setRates(data.rates || {});
+          } catch (e) {}
+        };
+
+        const loadTransactions = async () => {
+          const localData = JSON.parse(
+            localStorage.getItem("local_txs") || "[]",
+          );
+          if (!navigator.onLine) {
+            setTransactions(localData);
+            return;
+          }
+          try {
+            const res = await fetch(`${API_URL}/api/transactions`, {
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) {
+              const serverData = await res.json();
+              const unsynced = localData.filter((e) => e.offline);
+              setTransactions([...unsynced, ...serverData]);
+            }
+          } catch (e) {
+            setTxError("Błąd pobierania danych z serwera");
+          }
+        };
+
+        const syncOfflineData = async () => {
+          const localData = JSON.parse(
+            localStorage.getItem("local_txs") || "[]",
+          );
+          const unsynced = localData.filter((e) => e.offline);
+          const currentToken = localStorage.getItem("token");
+          if (unsynced.length === 0 || !currentToken) return;
+
+          for (let item of unsynced) {
+            try {
+              await fetch(`${API_URL}/api/transactions`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${currentToken}`,
+                },
+                body: JSON.stringify({
+                  title: item.title,
+                  amount: item.amount,
+                  currency: item.currency,
+                  type: item.type,
+                  date: item.date,
+                }),
+              });
+            } catch (e) {}
+          }
+          localStorage.setItem("local_txs", JSON.stringify([]));
+          loadTransactions();
+        };
+
+        const handleAuth = async (e) => {
+          e.preventDefault();
+          setError("");
+          const endpoint = isLogin ? "/auth/token" : "/auth/register";
+          let body = isLogin
+            ? new URLSearchParams({ username, password })
+            : JSON.stringify({ username, password });
+          let headers = {
+            "Content-Type": isLogin
+              ? "application/x-www-form-urlencoded"
+              : "application/json",
+          };
+
+          try {
+            const res = await fetch(`${API_URL}${endpoint}`, {
+              method: "POST",
+              headers,
+              body,
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || "Błąd logowania");
+            if (isLogin) {
+              localStorage.setItem("token", data.access_token);
+              setToken(data.access_token);
+            } else {
+              alert("Konto utworzone! Zaloguj się.");
+              setIsLogin(true);
+            }
+          } catch (err) {
+            setError(err.message);
+          }
+        };
+
+        const handleAddTransaction = async (e) => {
+          e.preventDefault();
+          setTxError("");
+          const newTx = {
+            title,
+            amount: parseFloat(amount),
+            currency,
+            type,
+            date,
+          };
+
+          if (!navigator.onLine) {
+            const localData = JSON.parse(
+              localStorage.getItem("local_txs") || "[]",
+            );
+            const offlineItem = { ...newTx, id: Date.now(), offline: true };
+            const updated = [offlineItem, ...localData];
+            localStorage.setItem("local_txs", JSON.stringify(updated));
+            setTransactions(updated);
+            setTitle("");
+            setAmount("");
+            return;
+          }
+
+          try {
+            const res = await fetch(`${API_URL}/api/transactions`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(newTx),
+            });
+            if (res.ok) {
+              setTitle("");
+              setAmount("");
+              loadTransactions();
+            } else {
+              const errData = await res.json();
+              setTxError(
+                `Błąd: ${errData.detail || "Odmowa dostępu (Zaloguj się ponownie)"}`,
+              );
+              if (res.status === 401) {
+                localStorage.removeItem("token");
+                setToken("");
+              }
+            }
+          } catch (err) {
+            setTxError("Błąd serwera podczas dodawania");
+          }
+        };
+
+        const handleDelete = async (id, isOfflineItem) => {
+          if (isOfflineItem) {
+            const localData = JSON.parse(
+              localStorage.getItem("local_txs") || "[]",
+            );
+            const updated = localData.filter((e) => e.id !== id);
+            localStorage.setItem("local_txs", JSON.stringify(updated));
+            setTransactions(updated);
+            return;
+          }
+          try {
+            const res = await fetch(`${API_URL}/api/transactions/${id}`, {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) loadTransactions();
+          } catch (e) {}
+        };
+
+        const convertToPLN = (amount, curr) => {
+          if (curr === "PLN") return amount;
+          if (!rates[curr]) return 0;
+          return amount / rates[curr];
+        };
+
+        const currentBalance = React.useMemo(() => {
+          let total = initialBalance;
+          transactions.forEach((t) => {
+            const valInPln = convertToPLN(t.amount, t.currency);
+            if (t.type === "INCOME") total += valInPln;
+            else total -= valInPln;
+          });
+          return total;
+        }, [transactions, initialBalance, rates]);
+
+        const filteredTransactions = transactions.filter((t) => {
+          if (filterStart && t.date < filterStart) return false;
+          if (filterEnd && t.date > filterEnd) return false;
+          return true;
+        });
+
+        if (!token) {
+          return (
+            <div className="min-h-screen flex items-center justify-center p-4">
+              <div className="bg-white p-8 rounded-lg shadow-md max-w-md w-full">
+                <h1 className="text-xl font-black text-center text-gray-700 mb-1">
+                  📊 Dziennik Przychodów i Wydatków
+                </h1>
+                <h2 className="text-sm font-semibold mb-6 text-center text-indigo-500 uppercase tracking-wider">
+                  {isLogin ? "Panel Logowania" : "Tworzenie Konta"}
+                </h2>
+
+                {error && (
+                  <div className="bg-red-100 text-red-700 p-3 rounded mb-4 text-sm">
+                    {error}
+                  </div>
+                )}
+                <form onSubmit={handleAuth} className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">
+                      Login
+                    </label>
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">
+                      Hasło
+                    </label>
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full bg-indigo-600 text-white p-2 rounded hover:bg-indigo-700 transition font-semibold"
+                  >
+                    {isLogin ? "Zaloguj się" : "Zarejestruj się"}
+                  </button>
+                </form>
+                <p className="mt-4 text-center text-sm text-gray-600">
+                  {isLogin ? "Nie masz konta? " : "Masz już konto? "}
+                  <button
+                    onClick={() => {
+                      setIsLogin(!isLogin);
+                      setError("");
+                    }}
+                    className="text-indigo-600 underline font-medium"
+                  >
+                    {isLogin ? "Utwórz konto" : "Zaloguj się"}
+                  </button>
+                </p>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="min-h-screen p-4 max-w-5xl mx-auto">
+            <div className="flex flex-col sm:flex-row justify-between items-center mb-6 bg-white p-4 rounded-lg shadow-sm gap-4">
+              <h1 className="text-xl font-bold text-indigo-600">
+                📊 Dziennik Przychodów i Wydatków
+              </h1>
+              <div className="flex items-center gap-4">
+                <div className="text-right">
+                  <span className="text-xs text-gray-400 block font-semibold uppercase">
+                    Stan konta (PLN)
+                  </span>
+                  <span
+                    className={`text-xl font-black ${currentBalance >= 0 ? "text-green-600" : "text-red-600"}`}
+                  >
+                    {currentBalance.toFixed(2)} zł
+                  </span>
+                </div>
+                <span
+                  className={`px-3 py-1 rounded-full text-xs font-bold text-white ${isOnline ? "bg-green-500" : "bg-amber-500"}`}
+                >
+                  {isOnline ? "Online" : "Offline"}
+                </span>
+                <button
+                  onClick={() => {
+                    localStorage.removeItem("token");
+                    setToken("");
+                  }}
+                  className="text-sm bg-gray-200 px-3 py-1 rounded"
+                >
+                  Wyloguj
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="space-y-6">
+                <div className="bg-white p-4 rounded-lg shadow-sm">
+                  <label className="block text-xs font-bold uppercase text-gray-500 mb-1">
+                    Stan początkowy konta (PLN)
+                  </label>
+                  <input
+                    type="number"
+                    value={initialBalance}
+                    onChange={(e) => updateInitialBalance(e.target.value)}
+                    className="w-full border p-2 rounded text-sm font-bold font-mono"
+                  />
+                </div>
+
+                <div className="bg-white p-6 rounded-lg shadow-sm">
+                  <h3 className="font-bold text-lg mb-4 text-gray-700">
+                    Nowy wpis
+                  </h3>
+                  {txError && (
+                    <div className="bg-red-100 text-red-700 p-2 rounded mb-3 text-xs font-semibold">
+                      {txError}
+                    </div>
+                  )}
+                  <form onSubmit={handleAddTransaction} className="space-y-4">
+                    <div className="flex border rounded overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setType("EXPENSE")}
+                        className={`w-1/2 p-2 text-xs font-bold transition ${type === "EXPENSE" ? "bg-red-500 text-white" : "bg-gray-100"}`}
+                      >
+                        WYDATEK
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setType("INCOME")}
+                        className={`w-1/2 p-2 text-xs font-bold transition ${type === "INCOME" ? "bg-green-500 text-white" : "bg-gray-100"}`}
+                      >
+                        PRZYCHÓD
+                      </button>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-500 mb-1">
+                        Tytuł
+                      </label>
+                      <input
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        required
+                        placeholder="np. Wynagrodzenie, Zakupy"
+                        className="w-full border p-2 rounded text-sm"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">
+                          Kwota
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={amount}
+                          onChange={(e) => setAmount(e.target.value)}
+                          required
+                          className="w-full border p-2 rounded text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">
+                          Waluta
+                        </label>
+                        <select
+                          value={currency}
+                          onChange={(e) => setCurrency(e.target.value)}
+                          className="w-full border p-2 rounded text-sm bg-white"
+                        >
+                          <option value="PLN">PLN</option>
+                          <option value="EUR">EUR</option>
+                          <option value="USD">USD</option>
+                          <option value="CZK">CZK</option>
+                          <option value="GBP">GBP</option>
+                          <option value="CHF">CHF</option>
+                          <option value="JPY">JPY</option>
+                          <option value="AUD">AUD</option>
+                          <option value="CAD">CAD</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-500 mb-1">
+                        Data
+                      </label>
+                      <input
+                        type="date"
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                        required
+                        className="w-full border p-2 rounded text-sm"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full bg-indigo-600 hover:bg-indigo-700 text-white p-2 rounded text-sm font-semibold"
+                    >
+                      Zatwierdź
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-lg shadow-sm md:col-span-2 space-y-4">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b pb-4 gap-2">
+                  <h3 className="font-bold text-lg text-gray-700">
+                    Historia operacji
+                  </h3>
+                  <div className="flex gap-2 items-center text-xs">
+                    <span className="text-gray-400 font-semibold uppercase">
+                      Filtruj daty:
+                    </span>
+                    <input
+                      type="date"
+                      value={filterStart}
+                      onChange={(e) => setFilterStart(e.target.value)}
+                      className="border p-1 rounded"
+                    />
+                    <span>do</span>
+                    <input
+                      type="date"
+                      value={filterEnd}
+                      onChange={(e) => setFilterEnd(e.target.value)}
+                      className="border p-1 rounded"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b text-gray-400 uppercase text-xs">
+                        <th className="pb-2">Data & Szczegóły</th>
+                        <th className="pb-2 text-right">Wartość</th>
+                        <th className="pb-2 text-right">W PLN</th>
+                        <th className="pb-2 text-right">Akcja</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {filteredTransactions.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan="4"
+                            className="text-center py-4 text-gray-400"
+                          >
+                            Brak rekordów dla wybranych kryteriów
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredTransactions.map((t) => {
+                          const sign = t.type === "INCOME" ? "+" : "-";
+                          const color =
+                            t.type === "INCOME"
+                              ? "text-green-600"
+                              : "text-red-600";
+                          const plnVal = convertToPLN(t.amount, t.currency);
+                          return (
+                            <tr key={t.id} className="hover:bg-gray-50">
+                              <td className="py-2">
+                                <span className="text-xs text-gray-400 font-mono block">
+                                  {t.date}
+                                </span>
+                                <span className="font-medium">{t.title}</span>
+                                {t.offline && (
+                                  <span className="ml-2 text-[9px] bg-amber-100 text-amber-800 px-1 rounded font-bold">
+                                    Offline
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                className={`py-2 text-right font-mono font-bold ${color}`}
+                              >
+                                {sign} {t.amount.toFixed(2)} {t.currency}
+                              </td>
+                              <td className="py-2 text-right font-mono text-xs text-gray-500">
+                                ~ {plnVal.toFixed(2)} zł
+                              </td>
+                              <td className="py-2 text-right">
+                                <button
+                                  onClick={() => handleDelete(t.id, t.offline)}
+                                  className="text-gray-400 hover:text-red-500 font-bold px-2"
+                                >
+                                  ✕
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      const root = ReactDOM.createRoot(document.getElementById("root"));
+      root.render(<App />);
+    </script>
+  </body>
+</html>

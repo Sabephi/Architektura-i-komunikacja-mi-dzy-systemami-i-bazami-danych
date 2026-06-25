@@ -1,0 +1,17 @@
+services:
+  backend:
+    build: ./Backend  
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./Backend:/app
+      - ./Frontend:/Frontend
+    restart: always
+
+  frontend:
+    build: ./Frontend 
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: always

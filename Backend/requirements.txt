@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+pydantic
+requests
+PyJWT
+passlib
+bcrypt
+sqlalchemy
+python-multipart
+cryptography
